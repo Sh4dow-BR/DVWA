@@ -91,7 +91,11 @@ $html .= "
 			let row = tableBody.insertRow();
 			for (const [key, value] of Object.entries(item)) {
 				let cell = row.insertCell(-1);
-				cell.innerHTML = value;
+				if (key === 'password') {
+					cell.textContent = '***';
+				} else {
+					cell.textContent = value;
+				}
 			}
 		});
 	}
