@@ -21,6 +21,7 @@ use OpenApi\Attributes as OAT;
 
 class UserController
 {
+	private const PRIVACY_POLICY_URL = 'http://dvwa.test/vulnerabilities/api/v2/privacy-policy';
 	private $data = array ();
 	private $userId = null;
 	private $version = null;
@@ -46,6 +47,9 @@ class UserController
 			return false;
 		}
 		if (!is_numeric ($input['level'])) {
+			return false;
+		}
+		if (! isset($input['consent']) || $input['consent'] !== true) {
 			return false;
 		}
 		return true;
@@ -132,7 +136,15 @@ class UserController
 					description: 'User data.',
                     content: new OAT\MediaType(
                         mediaType: 'application/json',
-                        schema: new OAT\Schema(ref: UserAdd::class)
+                        schema: new OAT\Schema(
+                            type: 'object',
+                            properties: [
+                                new OAT\Property(property: 'name', type: 'string'),
+                                new OAT\Property(property: 'level', type: 'integer'),
+                                new OAT\Property(property: 'consent', type: 'boolean', description: 'Consent to process personal data as described in the privacy policy.'),
+                            ],
+                            required: ['name', 'level', 'consent']
+                        )
                     )
                 ),
 
@@ -167,9 +179,91 @@ class UserController
 		$user = new User(null, $input['name'], intval ($input['level']), hash ("sha256", "password"));
 		$this->data[] = $user;
 		$response['status_code_header'] = 'HTTP/1.1 201 Created';
+		$response['headers'] = ['Link: <' . self::PRIVACY_POLICY_URL . '>; rel="privacy-policy"'];
 		$response['body'] = json_encode($user->toArray($this->version));
 		return $response;
 	}
+
+    #[OAT\Get(
+        tags: ["user"],
+        path: '/vulnerabilities/api/v2/user/export',
+        operationId: 'exportUserData',
+        description: "Export the authenticated user's personal data as required by GDPR Art. 15.",
+        responses: [
+            new OAT\Response(
+                response: 200,
+                description: 'Successful operation.',
+                content: new OAT\JsonContent (ref: '#/components/schemas/User'),
+            ),
+            new OAT\Response(
+                response: 401,
+                description: 'Authentication required.',
+            ),
+        ]
+    )]
+    private function exportUserData()
+    {
+        $userId = $this->getAuthenticatedUserId();
+        if ($userId === null) {
+            $response['status_code_header'] = 'HTTP/1.1 401 Unauthorized';
+            $response['body'] = json_encode(['error' => 'Authentication required']);
+            return $response;
+        }
+        if (!array_key_exists ($userId, $this->data)) {
+            $response['status_code_header'] = 'HTTP/1.1 404 Not Found';
+            $response['body'] = json_encode(['error' => 'User not found']);
+            return $response;
+        }
+        $response['status_code_header'] = 'HTTP/1.1 200 OK';
+        $response['body'] = json_encode ($this->data[$userId]->toArray($this->version));
+        return $response;
+    }
+
+    #[OAT\Delete(
+        tags: ["user"],
+        path: '/vulnerabilities/api/v2/user/me',
+        operationId: 'deleteOwnUserData',
+        description: "Erase the authenticated user's personal data as required by GDPR Art. 17.",
+        responses: [
+            new OAT\Response(
+                response: 200,
+                description: 'Successful operation.',
+            ),
+            new OAT\Response(
+                response: 401,
+                description: 'Authentication required.',
+            ),
+        ]
+    )]
+    private function deleteOwnUserData()
+    {
+        $userId = $this->getAuthenticatedUserId();
+        if ($userId === null) {
+            $response['status_code_header'] = 'HTTP/1.1 401 Unauthorized';
+            $response['body'] = json_encode(['error' => 'Authentication required']);
+            return $response;
+        }
+        if (!array_key_exists ($userId, $this->data)) {
+            $response['status_code_header'] = 'HTTP/1.1 404 Not Found';
+            $response['body'] = json_encode(['error' => 'User not found']);
+            return $response;
+        }
+        unset ($this->data[$userId]);
+        $response['status_code_header'] = 'HTTP/1.1 200 OK';
+        $response['body'] = null;
+        return $response;
+    }
+
+    private function getAuthenticatedUserId()
+    {
+        if (session_status() === PHP_SESSION_NONE) {
+            session_start();
+        }
+        if (isset($_SESSION['user_id'])) {
+            return intval($_SESSION['user_id']);
+        }
+        return null;
+    }
 
     #[OAT\Put(
 		tags: ["user"],
@@ -265,7 +359,9 @@ class UserController
 	public function processRequest() {
 		switch ($this->requestMethod) {
 			case 'GET':
-				if ($this->userId) {
+				if ($this->userId === 'export') {
+					$response = $this->exportUserData();
+				} elseif ($this->userId) {
 					$response = $this->getUser($this->userId);
 				} else {
 					$response = $this->getAllUsers();
@@ -278,7 +374,11 @@ class UserController
 				$response = $this->updateUser($this->userId);
 				break;
 			case 'DELETE':
-				$response = $this->deleteUser($this->userId);
+				if ($this->userId === 'me') {
+					$response = $this->deleteOwnUserData();
+				} else {
+					$response = $this->deleteUser($this->userId);
+				}
 				break;
 			case 'OPTIONS':
 				$gc = new GenericController("options");
@@ -291,6 +391,11 @@ class UserController
 				break;
 		}
 		header($response['status_code_header']);
+		if (isset($response['headers']) && is_array($response['headers'])) {
+			foreach ($response['headers'] as $header) {
+				header($header);
+			}
+		}
 		if ($response['body']) {
 			echo $response['body'];
 		}
