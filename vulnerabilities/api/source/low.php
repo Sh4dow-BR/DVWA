@@ -91,7 +91,11 @@ $html .= "
 			let row = tableBody.insertRow();
 			for (const [key, value] of Object.entries(item)) {
 				let cell = row.insertCell(-1);
-				cell.innerHTML = value;
+				if (key === 'password') {
+					cell.textContent = '***';
+				} else {
+					cell.textContent = value;
+				}
 			}
 		});
 	}
@@ -110,12 +114,4 @@ $html .= "
 
 
 		<p>
-			Look at the call used to create this table and see if you can exploit it to return some additional information.
-		</p>
-		<div class='success' style='display:none' id='message'>Well done, you found the password hashes.</div>
-		<script>
-			get_users();
-		</script>
-";
-
-?>
+			Look at the call used to create this table
